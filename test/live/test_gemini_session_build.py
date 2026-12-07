@@ -3,15 +3,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
+from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("google.genai")
 
-from google.genai import Client
-from google.genai.types import LiveConnectConfig, Modality
+from google.genai import Client, live
+from google.genai.types import HttpOptionsDict, LiveConnectConfig, Modality
 from pydantic import BaseModel
 
+from ag2 import MemoryStream
+from ag2.context import ConversationContext
 from ag2.live import gemini
 from ag2.tools.final import FunctionDefinition, FunctionToolSchema
 
@@ -41,6 +44,45 @@ def _build(
     tools: tuple[FunctionToolSchema, ...] = (),
 ) -> dict:
     return dict(config._build_session(instructions=instructions, tools=tools))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "expected_version"),
+    [
+        (None, "v1beta"),
+        ({"headers": {"X-Test": "live"}}, "v1beta"),
+        ({"api_version": "v1alpha"}, "v1alpha"),
+    ],
+)
+async def test_live_session_uses_developer_api_version(
+    monkeypatch: pytest.MonkeyPatch, options: HttpOptionsDict | None, expected_version: str
+) -> None:
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key-not-used")
+
+    class ConnectInterceptedError(Exception):
+        pass
+
+    captured: list[str] = []
+
+    def intercept(uri: str, **_kwargs: object) -> None:
+        captured.append(uri.partition("?")[0])
+        raise ConnectInterceptedError
+
+    monkeypatch.setattr(live, "ws_connect", intercept)
+    config = gemini.RealTimeConfig("gemini-3.8-live", config={"http_options": options} if options else None)
+    context = ConversationContext(stream=MemoryStream())
+    try:
+        with pytest.raises(ConnectInterceptedError):
+            async with config.session(context, serializer=Mock()):
+                pytest.fail("A WebSocket connection should not have been opened")
+    finally:
+        await config.client.aio.aclose()
+        config.client.close()
+
+    assert len(captured) == 1
+    assert f".{expected_version}.GenerativeService.BidiGenerateContent" in captured[0]
 
 
 class TestModalities:

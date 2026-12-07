@@ -167,6 +167,7 @@ class RealTimeConfig(RealtimeConfig):
         self._config_overrides: gtypes.LiveConnectConfigDict = config or {}
 
         self.client = client or Client()
+        self._use_developer_live_default = client is None and not self.client.vertexai
 
     def _build_session(
         self,
@@ -181,7 +182,13 @@ class RealTimeConfig(RealtimeConfig):
         function_decls = [_tool_schema_to_function_declaration(t) for t in tools]
         if function_decls:
             overlay["tools"] = [{"function_declarations": function_decls}]
-        return {**self._config, **overlay, **self._config_overrides}
+        session_config: gtypes.LiveConnectConfigDict = {**self._config, **overlay, **self._config_overrides}
+        if self._use_developer_live_default:
+            http_options = session_config.get("http_options") or {}
+            if http_options.get("api_version") is None:
+                # Gemini Developer API Live is served on v1beta.
+                session_config["http_options"] = {**http_options, "api_version": "v1beta"}
+        return session_config
 
     @asynccontextmanager
     async def session(
