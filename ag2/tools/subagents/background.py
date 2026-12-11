@@ -12,7 +12,7 @@ from ag2.stream import MemoryStream, Stream
 from ag2.tools.final import FunctionTool, tool
 
 from .run_task import run_task
-from .subagent_tool import StreamFactory, StreamOrFactory, _resolve_stream_argument
+from .subagent_tool import StreamFactory, StreamOrFactory, SubagentTool, _resolve_stream_argument
 
 if TYPE_CHECKING:
     from ag2.agent import Agent
@@ -69,7 +69,7 @@ def background_agent_tool(
 
         return f"Background task started: {task_id}"
 
-    return delegate
+    return SubagentTool(agent, delegate)
 
 
 async def _run_and_deliver(
