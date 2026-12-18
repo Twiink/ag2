@@ -49,6 +49,16 @@ class TestFromList:
         [task] = list(suite)
         assert task.task_id == "weather-001"
 
+    def test_rejects_explicit_id_conflicting_with_auto_generated_id(self) -> None:
+        with pytest.raises(
+            ValueError,
+            match=r"inline: duplicate task_id 'task-0001' at index 1; first used at index 0",
+        ):
+            Suite.from_list([
+                {"task_id": "task-0001", "inputs": {"input": "first"}},
+                {"inputs": {"input": "second"}},
+            ])
+
     def test_full_payload_round_trips(self) -> None:
         suite = Suite.from_list([
             {
@@ -136,6 +146,19 @@ class TestFromJsonl:
         suite = Suite.from_jsonl(path)
 
         assert tuple(t.task_id for t in suite) == ("a", "b")
+
+    def test_rejects_duplicate_task_ids(self, tmp_path: Path) -> None:
+        path = tmp_path / "dataset.jsonl"
+        path.write_text(
+            "\n".join([
+                json.dumps({"task_id": "repeat", "inputs": {"input": "1"}}),
+                json.dumps({"task_id": "repeat", "inputs": {"input": "2"}}),
+            ]),
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match=r"duplicate task_id 'repeat' at index 1; first used at index 0"):
+            Suite.from_jsonl(path)
 
     def test_name_is_filename_stem_and_source_is_path(self, tmp_path: Path) -> None:
         path = tmp_path / "weather.jsonl"
