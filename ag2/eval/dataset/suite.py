@@ -7,8 +7,9 @@
 A Suite is an immutable, iterable container of :class:`Task` records.
 Build one with :meth:`Suite.from_jsonl` (load from disk) or
 :meth:`Suite.from_list` (inline). Both factories validate each entry
-has at least an ``inputs`` dict; missing ``task_id`` values are
-auto-filled as ``task-0000`` / ``task-0001`` / … in dataset order.
+has at least an ``inputs`` dict, reject duplicate task IDs, and
+auto-fill missing ``task_id`` values as ``task-0000`` /
+``task-0001`` / … in dataset order.
 """
 
 import json
@@ -26,8 +27,9 @@ class Suite:
     """An immutable collection of :class:`Task` records.
 
     Use :meth:`from_jsonl` to load from disk or :meth:`from_list` to
-    build inline. Suites are iterable and sized, so they can be passed
-    directly to :func:`ag2.eval.run_agent`.
+    build inline. Each task ID must be unique within the suite. Suites
+    are iterable and sized, so they can be passed directly to
+    :func:`ag2.eval.run_agent`.
     """
 
     __slots__ = ("_tasks", "_name", "_source")
@@ -50,7 +52,8 @@ class Suite:
 
         Each line must be a JSON object containing at least an
         ``"inputs"`` key (a dict). Missing ``"task_id"`` values are
-        filled in from dataset order. Blank lines are skipped.
+        filled in from dataset order. Duplicate task IDs are rejected.
+        Blank lines are skipped.
 
         Args:
             path: Filesystem path to the JSONL file.
@@ -76,7 +79,7 @@ class Suite:
         Args:
             items: One dict per task. Each must contain ``"inputs"`` (a
                 dict). Missing ``"task_id"`` values are filled from list
-                order.
+                order. Duplicate task IDs are rejected.
             name: Optional name for the suite, surfaces in the run JSON.
                 Defaults to ``"inline"``.
 
@@ -130,9 +133,11 @@ def _items_to_tasks(items: Sequence[dict[str, Any]], *, source: str) -> tuple[Ta
     """Validate and convert dict items into :class:`Task` records.
 
     Each item must have ``inputs`` as a dict; missing ``task_id`` values
-    are filled from list order. Returns tasks in input order.
+    are filled from list order. Duplicate task IDs are rejected with
+    their first and duplicate positions. Returns tasks in input order.
     """
     tasks: list[Task] = []
+    first_task_indexes: dict[str, int] = {}
     for index, item in enumerate(items):
         if not isinstance(item, dict):
             raise TypeError(f"{source}: task at index {index} must be a dict, got {type(item).__name__}")
@@ -140,6 +145,12 @@ def _items_to_tasks(items: Sequence[dict[str, Any]], *, source: str) -> tuple[Ta
         if not isinstance(inputs, dict):
             raise ValueError(f"{source}: task at index {index} is missing required field 'inputs' (must be a dict)")
         task_id = item.get("task_id") or f"task-{index:04d}"
+        if task_id in first_task_indexes:
+            first_index = first_task_indexes[task_id]
+            raise ValueError(
+                f"{source}: duplicate task_id {task_id!r} at index {index}; first used at index {first_index}"
+            )
+        first_task_indexes[task_id] = index
         reference_outputs = item.get("reference_outputs")
         tags = _coerce_tags(item.get("tags"), source=source, index=index)
         metadata = _coerce_metadata(item.get("metadata"), source=source, index=index)
